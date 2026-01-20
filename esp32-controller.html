@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ESP32 BLE Controller</title>
+  <style>
+    body { font-family: -apple-system, system-ui, sans-serif; margin: 0; padding: 16px; }
+    .card { border: 1px solid #ddd; border-radius: 14px; padding: 14px; margin-bottom: 12px; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; }
+    button {
+      flex: 1 1 140px;
+      padding: 14px 12px;
+      border-radius: 12px;
+      border: 1px solid #ccc;
+      background: #f7f7f7;
+      font-size: 16px;
+      font-weight: 600;
+    }
+    button.primary { background: #111; color: #fff; border-color: #111; }
+    button:disabled { opacity: 0.5; }
+    input {
+      width: 100%;
+      padding: 12px;
+      border-radius: 12px;
+      border: 1px solid #ccc;
+      font-size: 16px;
+      box-sizing: border-box;
+    }
+    .status { font-size: 14px; color: #444; }
+    .log { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+
+  <div class="card">
+    <div class="row">
+      <button id="btnConnect" class="primary">Connect</button>
+      <button id="btnDisconnect" disabled>Disconnect</button>
+    </div>
+    <p class="status" id="status">Not connected.</p>
+  </div>
+
+  <div class="card">
+    <h3 style="margin: 0 0 10px;">Buttons</h3>
+    <div class="row">
+      <button class="cmd" data-cmd="LED_ON" disabled>LED ON</button>
+      <button class="cmd" data-cmd="LED_OFF" disabled>LED OFF</button>
+    </div>
+    <div class="row" style="margin-top: 10px;">
+      <button class="cmd" data-cmd="MODE_1" disabled>MODE 1</button>
+      <button class="cmd" data-cmd="MODE_2" disabled>MODE 2</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3 style="margin: 0 0 10px;">Custom Command</h3>
+    <input id="customText" placeholder="Type a command (UTF-8)… e.g. HELLO" disabled />
+    <div class="row" style="margin-top: 10px;">
+      <button id="btnSendCustom" disabled>Send</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3 style="margin: 0 0 10px;">Log</h3>
+    <div class="log" id="log"></div>
+  </div>
+
+<script>
+  // Your confirmed 16-bit UUIDs expanded to standard BLE base UUID
+  const SERVICE_UUID = '000000ff-0000-1000-8000-00805f9b34fb';
+  const CHAR_UUID    = '0000ff01-0000-1000-8000-00805f9b34fb';
+
+  let device = null;
+  let server = null;
+  let characteristic = null;
+
+  const statusEl = document.getElementById('status');
+  const logEl = document.getElementById('log');
+
+  const btnConnect = document.getElementById('btnConnect');
+  const btnDisconnect = document.getElementById('btnDisconnect');
+  const cmdButtons = Array.from(document.querySelectorAll('button.cmd'));
+  const customText = document.getElementById('customText');
+  const btnSendCustom = document.getElementById('btnSendCustom');
+
+  function log(line) {
+    const ts = new Date().toLocaleTimeString();
+    logEl.textContent = `[${ts}] ${line}\n` + logEl.textContent;
+  }
+
+  function setConnectedUI(connected) {
+    btnDisconnect.disabled = !connected;
+    cmdButtons.forEach(b => b.disabled = !connected);
+    customText.disabled = !connected;
+    btnSendCustom.disabled = !connected;
+    statusEl.textContent = connected ? 'Connected.' : 'Not connected.';
+  }
+
+  async function connect() {
+    try {
+      log('Requesting device…');
+
+      device = await navigator.bluetooth.requestDevice({
+        filters: [{ services: [SERVICE_UUID] }]
+      });
+
+      device.addEventListener('gattserverdisconnected', () => {
+        log('Disconnected (event).');
+        setConnectedUI(false);
+        characteristic = null;
+      });
+
+      log(`Selected: ${device.name || '(no name)'}`);
+
+      server = await device.gatt.connect();
+      log('GATT connected.');
+
+      const service = await server.getPrimaryService(SERVICE_UUID);
+      log('Service found.');
+
+      characteristic = await service.getCharacteristic(CHAR_UUID);
+      log('Write characteristic found.');
+
+      setConnectedUI(true);
+
+    } catch (err) {
+      log('Connect error: ' + (err?.message || err));
+      setConnectedUI(false);
+    }
+  }
+
+  async function disconnect() {
+    try {
+      if (device?.gatt?.connected) {
+        log('Disconnecting…');
+        device.gatt.disconnect();
+      }
+    } catch (err) {
+      log('Disconnect error: ' + (err?.message || err));
+    }
+    setConnectedUI(false);
+    characteristic = null;
+  }
+
+  async function send(text) {
+    if (!characteristic) {
+      log('Not connected / no characteristic.');
+      return;
+    }
+    try {
+      const data = new TextEncoder().encode(text); // UTF-8
+      await characteristic.writeValue(data);
+      log('Sent: ' + JSON.stringify(text));
+    } catch (err) {
+      log('Send error: ' + (err?.message || err));
+    }
+  }
+
+  // Wire UI
+  btnConnect.addEventListener('click', () => connect());
+  btnDisconnect.addEventListener('click', () => disconnect());
+
+  cmdButtons.forEach(btn => {
+    btn.addEventListener('click', () => send(btn.dataset.cmd));
+  });
+
+  btnSendCustom.addEventListener('click', () => {
+    const t = customText.value.trim();
+    if (t.length) send(t);
+  });
+
+  // Initial state
+  setConnectedUI(false);
+
+  // Basic compatibility hint
+  if (!navigator.bluetooth) {
+    statusEl.textContent = 'Web Bluetooth not available in this browser.';
+    log('Web Bluetooth API missing. Try Safari on iOS 17+ or Chrome/Edge on desktop.');
+    btnConnect.disabled = true;
+  }
+</script>
+
+</body>
+</html>
